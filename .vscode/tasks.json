@@ -1,0 +1,45 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "CMake: Configure Debug",
+      "type": "shell",
+      "command": "cmake --preset Debug",
+      "problemMatcher": []
+    },
+    {
+      "label": "CMake: Build Debug",
+      "type": "shell",
+      "command": "cmake --build --preset Debug",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "ST-Link: Flash",
+      "type": "shell",
+      "command": "cmake --build --preset Debug --target flash",
+      "dependsOn": "CMake: Build Debug",
+      "problemMatcher": []
+    },
+    {
+      "label": "CTest: Configure Host Tests",
+      "type": "shell",
+      "command": "cmake --preset HostTests",
+      "problemMatcher": []
+    },
+    {
+      "label": "CTest: Build Host Tests",
+      "type": "shell",
+      "command": "cmake --build --preset HostTests",
+      "dependsOn": "CTest: Configure Host Tests",
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "CTest: Host Tests",
+      "type": "shell",
+      "command": "ctest --preset HostTests",
+      "dependsOn": "CTest: Build Host Tests",
+      "problemMatcher": []
+    }
+  ]
+}

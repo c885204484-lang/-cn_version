@@ -1,0 +1,56 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 22, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "arm-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "toolchainFile": "${sourceDir}/cmake/arm-none-eabi-gcc.cmake",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "Debug",
+      "inherits": "arm-base",
+      "binaryDir": "${sourceDir}/out/build/Debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "Release",
+      "inherits": "arm-base",
+      "binaryDir": "${sourceDir}/out/build/Release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "RelWithDebInfo",
+      "inherits": "arm-base",
+      "binaryDir": "${sourceDir}/out/build/RelWithDebInfo",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    },
+    {
+      "name": "HostTests",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/HostTests",
+      "cacheVariables": {
+        "BUILD_HOST_TESTS": "ON",
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "Debug", "configurePreset": "Debug" },
+    { "name": "Release", "configurePreset": "Release" },
+    { "name": "RelWithDebInfo", "configurePreset": "RelWithDebInfo" },
+    { "name": "HostTests", "configurePreset": "HostTests" }
+  ],
+  "testPresets": [
+    {
+      "name": "HostTests",
+      "configurePreset": "HostTests",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}
+
