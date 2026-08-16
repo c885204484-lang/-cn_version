@@ -264,3 +264,140 @@ USART1 经 CH340N 作为调试串口。终端发送行命令：
 ## 许可证与来源
 
 软件保留 GPLv3 和原作者署名；硬件资料按 CC BY-NC-SA 4.0。详细文本与来源说明位于 `LICENSES/`。
+
+## 从启动到持续运行的完整时序
+
+下面的图表示任务之间的通信关系，不表示 CPU 永远严格按照一条直线执行。任务进入队列等待、事件等待或 `osDelayUntil()` 后会让出 CPU，FreeRTOS 再运行其他处于就绪状态的任务。
+
+```mermaid
+sequenceDiagram
+    participant MCU as STM32复位
+    participant Main as main()
+    participant Kernel as FreeRTOS
+    participant Init as rtos_app_init()
+    participant Boot as bootstrap_task
+    participant RTC as rtc_task
+    participant App as app_task
+    participant Display as display_task
+    participant Sup as supervisor_task
+    participant DS as DS1302
+    participant EPD as 墨水屏
+
+    MCU->>Main: 进入 main()
+    Main->>Main: HAL、时钟、GPIO、SPI、USART、IWDG初始化
+    Main->>Kernel: osKernelInitialize()
+    Main->>Init: 创建队列、事件组和静态任务
+    Init->>Init: command_queue / rtc_sample_queue / rtc_request_queue
+    Init->>Init: ui_queue / log_queue / system_events / heartbeat_events
+    Main->>Kernel: osKernelStart()
+    Kernel->>Boot: 运行高优先级 bootstrap_task
+    Kernel->>App: app_task等待 SYS_EVT_READY
+    Kernel->>RTC: rtc_task等待 SYS_EVT_READY
+    Kernel->>Display: display_task等待 SYS_EVT_READY
+    Kernel->>Sup: supervisor_task等待 SYS_EVT_READY
+    Boot->>DS: 初始化并读取时间、刷新计数
+    Boot->>EPD: 初始化屏幕并等待 BUSY
+    Boot->>Kernel: 设置 SYS_EVT_READY
+    Boot->>Boot: osThreadExit()
+    App->>App: 使用 boot_time 初始化 AppState
+    App->>Display: UiSnapshot放入 ui_queue
+    RTC->>DS: 读取并校验当前时间
+    RTC->>App: RtcTime放入 rtc_sample_queue
+    RTC->>App: 设置 SYS_EVT_RTC_INPUT
+    Display->>EPD: 执行首次整屏刷新
+    loop 系统持续运行
+        RTC->>RTC: 处理 rtc_request_queue
+        RTC->>DS: 每秒读取一次时间
+        RTC->>App: rtc_sample_queue + SYS_EVT_RTC_INPUT
+        App->>App: 取出最新RtcTime并更新AppState
+        App->>Display: 分钟变化时发送UiSnapshot
+        Display->>Display: 取出最新快照并丢弃旧快照
+        Display->>EPD: 按刷新策略执行局刷、全刷或跳过
+        App->>App: 设置HEARTBEAT_APP
+        RTC->>RTC: 设置HEARTBEAT_RTC
+        Display->>Display: 设置HEARTBEAT_DISPLAY
+        Sup->>Sup: 等待HEARTBEAT_REQUIRED
+        Sup->>Sup: 全部收到才刷新IWDG
+    end
+```
+
+### 按键或串口命令的完整路径
+
+```mermaid
+sequenceDiagram
+    participant User as 用户
+    participant IRQ as GPIO/UART中断
+    participant Input as input_task
+    participant Parser as command_parser
+    participant CQ as command_queue
+    participant App as app_task
+    participant UIQ as ui_queue
+    participant Display as display_task
+    participant Policy as refresh_policy
+    participant EPD as 墨水屏
+
+    alt 按键
+        User->>IRQ: 按下按键
+        IRQ->>Input: 设置线程标志
+        Input->>Input: 延时30ms消抖并复读GPIO
+        Input->>CQ: 放入AppCommand
+    else 串口或语音
+        User->>IRQ: 发送命令
+        IRQ->>Parser: 接收数据
+        Parser->>CQ: 放入AppCommand
+    end
+    CQ->>App: 设置SYS_EVT_APP_INPUT并唤醒
+    App->>CQ: 取出命令
+    App->>App: apply_command()修改唯一的AppState
+    App->>UIQ: 发布UiSnapshot
+    UIQ->>Display: 获取最新快照
+    Display->>Policy: 判断是否允许刷新
+    Policy-->>Display: REFRESH_PARTIAL / REFRESH_FULL / REFRESH_NONE
+    Display->>EPD: 执行对应刷新或保留画面
+```
+
+### RTC 请求的反向路径
+
+`rtc_task` 是 DS1302 的唯一访问者。应用任务修改时间，或显示任务保存刷新计数时，都不能直接操作 DS1302，而要投递 `RtcRequest`：
+
+```mermaid
+flowchart LR
+    App["app_task"] -->|"设置时间 RtcRequest"| Req["rtc_request_queue"]
+    Display["display_task"] -->|"保存刷新计数 RtcRequest"| Req
+    Req --> RTC["rtc_task"]
+    RTC --> DS["DS1302寄存器/备用RAM"]
+    DS --> RTC
+    RTC -->|"每秒采样"| Samples["rtc_sample_queue"]
+    Samples --> App
+```
+
+`RTC_REQ_SET_TIME` 用于写入新时间，`RTC_REQ_SAVE_COUNTERS` 用于保存墨水屏刷新次数。
+
+### 队列和事件组分别做什么
+
+| 对象 | 传递内容 | 主要方向 | 作用 |
+|---|---|---|---|
+| `command_queue` | `AppCommand` | 输入 → `app_task` | 统一接收按键、语音和串口命令 |
+| `rtc_sample_queue` | `RtcTime` | `rtc_task` → `app_task` | 传递已经校验的当前时间 |
+| `rtc_request_queue` | `RtcRequest` | `app_task`/`display_task` → `rtc_task` | 请求写时间或保存刷新计数 |
+| `ui_queue` | `UiSnapshot` | `app_task` → `display_task` | 传递只读界面快照，优先保留最新值 |
+| `log_queue` | 日志文本 | 各任务 → `logger_task` | 集中通过 USART1 输出日志 |
+| `system_events` | 系统状态和唤醒标志 | 各任务之间 | READY、RTC输入、APP输入和故障标志 |
+| `heartbeat_events` | 任务心跳位 | 各任务 → `supervisor_task` | 判断所有必需任务是否仍在运行 |
+
+### 关于任务优先级
+
+`app_task` 的优先级高于 `rtc_task`，但这不代表它每次都先运行。只有任务处于“就绪”状态时，优先级才参与竞争：
+
+```text
+rtc_task读取DS1302
+  ↓
+写入rtc_sample_queue并设置SYS_EVT_RTC_INPUT
+  ↓
+app_task从等待状态变为就绪
+  ↓
+app_task取出时间并更新AppState
+```
+
+因此正常的时间更新通常表现为“RTC 先采样，app 再处理”。但如果用户刚好按下按键，`app_task` 可以先被 `SYS_EVT_APP_INPUT` 唤醒并处理命令，它不需要等下一次 RTC 采样。真正保证数据流向的是队列和事件标志，优先级只决定多个就绪任务同时竞争时谁先获得 CPU。
+

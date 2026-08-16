@@ -356,7 +356,8 @@ static void bootstrap_task(void *argument)
     Time_now = (TIMEData){initial.year, initial.month, initial.day, initial.hour,
                           initial.minute, initial.second, initial.weekday};
     Time_haidilao = Time_now;
-    for (uint8_t i = 0u; i < 4u; ++i) event_power[i] = Time_now;
+    for (uint8_t i = 0u; i < 4u; ++i) 
+        event_power[i] = Time_now;
     update_time();
     init_show();
     if (!Epaper_LastOperationOk()) {
@@ -380,13 +381,14 @@ static void app_task(void *argument)
     /* 等待启动任务完成初始化 */
     (void)osEventFlagsWait(system_events, SYS_EVT_READY, osFlagsWaitAny | osFlagsNoClear, osWaitForever);
     AppState state = {
-        .relationship_start = {2022, 4, 13, 12, 0, 0, 3},
+        .relationship_start = {2019, 3, 8, 18, 0, 0, 5},
         .scene = 1u
     };
     RtcTime sample;
     state.now = boot_time;
     state.hotpot_last = state.now;
-    for (uint8_t i = 0u; i < 4u; ++i) state.event_dates[i] = state.now;
+    for (uint8_t i = 0u; i < 4u; ++i) 
+        state.event_dates[i] = state.now;
     /* 上电先强制全屏刷新一次 */
     publish_ui(&state, true);
 
@@ -576,7 +578,7 @@ static void supervisor_task(void *argument)
 {
     (void)argument;
     (void)osEventFlagsWait(system_events, SYS_EVT_READY, osFlagsWaitAny | osFlagsNoClear, osWaitForever);
-    const bool watchdog_ready = MX_IWDG_Init() == HAL_OK;
+    const bool watchdog_ready = (MX_IWDG_Init() == HAL_OK);
     for (;;) {
         const uint32_t health = osEventFlagsWait(heartbeat_events, HEARTBEAT_REQUIRED,
                                                  osFlagsWaitAll, 2500u);
